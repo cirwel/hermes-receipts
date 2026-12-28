@@ -206,6 +206,41 @@ class CliTest(unittest.TestCase):
         self.assertEqual(self.cli("uninstall-hook").returncode, 0)
         self.assertFalse(os.path.exists(os.path.join(self.repo, ".git", "hooks", "pre-push")))
 
+    def test_status_recognizes_custom_and_chained_pre_push_hooks(self):
+        self.assertEqual(self.cli("check", "sh", "check.sh").returncode, 0)
+        hooks_dir = os.path.join(self.repo, ".git", "hooks")
+        os.makedirs(hooks_dir, exist_ok=True)
+        hook = os.path.join(hooks_dir, "pre-push")
+        local = os.path.join(hooks_dir, "pre-push.local")
+
+        # Orphan pre-push.local with no pre-push runner must stay "not installed".
+        self.write(os.path.join(".git", "hooks", "pre-push.local"),
+                   f'#!/bin/sh\nexec python3 "{CLI}" hook pre-push "$@"\n')
+        os.chmod(local, 0o755)
+        self.assertIn("pre-push hook: not installed", self.cli("status").stdout)
+
+        # Wrapper pre-push delegating to pre-push.local reports chained installation.
+        self.write(os.path.join(".git", "hooks", "pre-push"),
+                   '#!/bin/sh\nexec "$(dirname "$0")/pre-push.local" "$@"\n')
+        os.chmod(hook, 0o755)
+        self.assertIn("pre-push hook: installed (via pre-push.local)", self.cli("status").stdout)
+
+        # Non-executable pre-push.local must not report installed.
+        os.chmod(local, 0o644)
+        self.assertIn("pre-push hook: not installed", self.cli("status").stdout)
+        os.unlink(local)
+
+        # Custom pre-push that directly invokes receipts reports custom installation.
+        self.write(os.path.join(".git", "hooks", "pre-push"),
+                   f'#!/bin/sh\n# custom wrapper\nexec python3 "{CLI}" hook pre-push "$@"\n')
+        os.chmod(hook, 0o755)
+        self.assertIn("pre-push hook: installed (custom pre-push)", self.cli("status").stdout)
+
+        # Commented-out invocation must not report installed.
+        self.write(os.path.join(".git", "hooks", "pre-push"),
+                   f'#!/bin/sh\n# exec python3 "{CLI}" hook pre-push "$@"\nexit 0\n')
+        self.assertIn("pre-push hook: not installed", self.cli("status").stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

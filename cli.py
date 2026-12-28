@@ -224,6 +224,29 @@ def cmd_run(store, repo: Repo, args) -> int:
     return code
 
 
+def _non_comment_body(text: str) -> str:
+    return "\n".join(s for line in text.splitlines() if (s := line.strip()) and not s.startswith("#"))
+
+
+def _invokes_receipts(text: str) -> bool:
+    body = _non_comment_body(text)
+    return bool(re.search(r"\bhook\s+pre-push\b", body) and re.search(r"\b(?:cli\.py|receipts)\b", body))
+
+
+def _hook_status(hook: str) -> str:
+    if os.path.isfile(hook) and os.access(hook, os.X_OK):
+        text = _read(hook)
+        if HOOK_MARKER in text and _invokes_receipts(text):
+            return "installed"
+        if _invokes_receipts(text):
+            return "installed (custom pre-push)"
+        local = hook + ".local"
+        if ("pre-push.local" in _non_comment_body(text) and os.path.isfile(local)
+                and os.access(local, os.X_OK) and _invokes_receipts(_read(local))):
+            return "installed (via pre-push.local)"
+    return "not installed (receipts install-hook)"
+
+
 def cmd_status(store, repo: Repo, args) -> int:
     check = store.check_for(repo.key)
     if not check:
@@ -237,10 +260,9 @@ def cmd_status(store, repo: Repo, args) -> int:
     row = store.latest_for_tree(repo.key, fp.tree, check)
     state = "PASSED" if row is not None and row["status"] == "passed" else ("FAILED" if row is not None else "NO RECEIPT")
     hook = _hook_path(repo)
-    installed = os.path.isfile(hook) and HOOK_MARKER in _read(hook)
     print(f"receipts — {repo.root}\n  check: `{check}`\n  current content: tree {fp.tree[:10]}"
           f"{' (uncommitted changes)' if not fp.clean else ''}\n  receipt: {state}\n"
-          f"  pre-push hook: {'installed' if installed else 'not installed (receipts install-hook)'}")
+          f"  pre-push hook: {_hook_status(hook)}")
     return 0
 
 
